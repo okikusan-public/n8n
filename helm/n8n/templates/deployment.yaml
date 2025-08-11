@@ -1,0 +1,181 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "n8n.fullname" . }}
+  labels:
+    {{- include "n8n.labels" . | nindent 4 }}
+spec:
+  {{- if not .Values.autoscaling.enabled }}
+  replicas: {{ .Values.replicaCount }}
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "n8n.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      {{- with .Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      labels:
+        {{- include "n8n.selectorLabels" . | nindent 8 }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      serviceAccountName: {{ include "n8n.serviceAccountName" . }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      initContainers:
+        - name: wait-for-postgres
+          image: busybox:1.35
+          command: ['sh', '-c']
+          args:
+            - |
+              {{- if .Values.postgresql.enabled }}
+              until nc -z {{ include "n8n.fullname" . }}-postgresql 5432; do
+                echo "Waiting for PostgreSQL..."
+                sleep 2
+              done
+              {{- else if .Values.externalDatabase.enabled }}
+              until nc -z {{ .Values.externalDatabase.host }} {{ .Values.externalDatabase.port }}; do
+                echo "Waiting for external database..."
+                sleep 2
+              done
+              {{- end }}
+              echo "Database is ready!"
+      containers:
+        - name: {{ .Chart.Name }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.n8n.port }}
+              protocol: TCP
+          env:
+            - name: N8N_HOST
+              value: {{ .Values.n8n.host | quote }}
+            - name: N8N_PORT
+              value: {{ .Values.n8n.port | quote }}
+            - name: N8N_PROTOCOL
+              value: {{ .Values.n8n.protocol | quote }}
+            - name: NODE_ENV
+              value: {{ .Values.config.nodeEnv | quote }}
+            - name: WEBHOOK_URL
+              value: {{ .Values.n8n.webhook.url | quote }}
+            - name: GENERIC_TIMEZONE
+              value: {{ .Values.n8n.timezone | quote }}
+            - name: EXECUTIONS_MODE
+              value: {{ .Values.n8n.executions.mode | quote }}
+            - name: EXECUTIONS_DATA_SAVE_ON_ERROR
+              value: {{ .Values.n8n.executions.saveDataOnError | quote }}
+            - name: EXECUTIONS_DATA_SAVE_ON_SUCCESS
+              value: {{ .Values.n8n.executions.saveDataOnSuccess | quote }}
+            - name: EXECUTIONS_DATA_SAVE_ON_PROGRESS
+              value: {{ .Values.n8n.executions.saveDataOnProgress | quote }}
+            - name: EXECUTIONS_DATA_SAVE_MANUAL_EXECUTIONS
+              value: {{ .Values.n8n.executions.saveManualExecutions | quote }}
+            - name: N8N_LOG_LEVEL
+              value: {{ .Values.n8n.logs.level | quote }}
+            - name: N8N_LOG_OUTPUT
+              value: {{ .Values.n8n.logs.output | quote }}
+            {{- if .Values.n8n.basicAuth.enabled }}
+            - name: N8N_BASIC_AUTH_ACTIVE
+              value: "true"
+            - name: N8N_BASIC_AUTH_USER
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "n8n.fullname" . }}-secret
+                  key: basicAuthUser
+            - name: N8N_BASIC_AUTH_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "n8n.fullname" . }}-secret
+                  key: basicAuthPassword
+            {{- end }}
+            - name: N8N_ENCRYPTION_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "n8n.fullname" . }}-secret
+                  key: encryptionKey
+            {{- if .Values.postgresql.enabled }}
+            - name: DB_TYPE
+              value: "postgresdb"
+            - name: DB_POSTGRESDB_HOST
+              value: {{ include "n8n.fullname" . }}-postgresql
+            - name: DB_POSTGRESDB_PORT
+              value: "5432"
+            - name: DB_POSTGRESDB_DATABASE
+              value: {{ .Values.postgresql.auth.database | quote }}
+            - name: DB_POSTGRESDB_USER
+              value: {{ .Values.postgresql.auth.username | quote }}
+            - name: DB_POSTGRESDB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "n8n.fullname" . }}-secret
+                  key: postgresPassword
+            {{- else if .Values.externalDatabase.enabled }}
+            - name: DB_TYPE
+              value: {{ .Values.externalDatabase.type | quote }}
+            - name: DB_POSTGRESDB_HOST
+              value: {{ .Values.externalDatabase.host | quote }}
+            - name: DB_POSTGRESDB_PORT
+              value: {{ .Values.externalDatabase.port | quote }}
+            - name: DB_POSTGRESDB_DATABASE
+              value: {{ .Values.externalDatabase.database | quote }}
+            - name: DB_POSTGRESDB_USER
+              value: {{ .Values.externalDatabase.user | quote }}
+            {{- if .Values.externalDatabase.existingSecret }}
+            - name: DB_POSTGRESDB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.externalDatabase.existingSecret }}
+                  key: {{ .Values.externalDatabase.existingSecretPasswordKey | default "password" }}
+            {{- else }}
+            - name: DB_POSTGRESDB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "n8n.fullname" . }}-secret
+                  key: externalDbPassword
+            {{- end }}
+            {{- end }}
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 30
+            periodSeconds: 30
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - name: n8n-data
+              mountPath: /home/node/.n8n
+      volumes:
+        - name: n8n-data
+          {{- if .Values.persistence.enabled }}
+          persistentVolumeClaim:
+            claimName: {{ include "n8n.fullname" . }}-data
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

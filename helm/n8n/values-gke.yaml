@@ -1,0 +1,78 @@
+service:
+  type: LoadBalancer
+  port: 5678
+  annotations:
+    cloud.google.com/load-balancer-type: "External"
+
+ingress:
+  enabled: true
+  className: "gce"
+  annotations:
+    kubernetes.io/ingress.class: "gce"
+    kubernetes.io/ingress.global-static-ip-name: "n8n-ip"
+    networking.gke.io/managed-certificates: "n8n-cert"
+    cert-manager.io/cluster-issuer: "letsencrypt-prod"
+  hosts:
+    - host: n8n.your-domain.com
+      paths:
+        - path: /
+          pathType: Prefix
+  tls:
+    - secretName: n8n-tls
+      hosts:
+        - n8n.your-domain.com
+
+persistence:
+  enabled: true
+  storageClass: "standard-rwo"
+  accessMode: ReadWriteOnce
+  size: 10Gi
+
+resources:
+  limits:
+    cpu: 2000m
+    memory: 2Gi
+  requests:
+    cpu: 1000m
+    memory: 1Gi
+
+autoscaling:
+  enabled: true
+  minReplicas: 2
+  maxReplicas: 10
+  targetCPUUtilizationPercentage: 70
+  targetMemoryUtilizationPercentage: 80
+
+nodeSelector:
+  cloud.google.com/gke-nodepool: default-pool
+
+postgresql:
+  enabled: true
+  auth:
+    username: n8n
+    password: "your-secure-password-here"
+    database: n8n
+  primary:
+    persistence:
+      enabled: true
+      storageClass: "standard-rwo"
+      size: 20Gi
+    resources:
+      limits:
+        memory: 1Gi
+        cpu: 1000m
+      requests:
+        memory: 512Mi
+        cpu: 500m
+
+n8n:
+  encryption:
+    key: "your-32-character-encryption-key-for-production"
+  
+  basicAuth:
+    enabled: true
+    user: admin
+    password: "your-secure-admin-password"
+  
+  webhook:
+    url: "https://n8n.your-domain.com/"
