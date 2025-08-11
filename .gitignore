@@ -13,7 +13,16 @@ yarn-error.log*
 *~
 postgres_data/
 n8n_data/
-workflows/
+workflows/*
+!workflows/samples/
+!workflows/samples/*.json
+!workflows/samples/*.md
 credentials/
 helm/n8n/charts/
 *.tgz
+
+# Test results and temporary files
+gemini-test-result.json
+gemini-latest-model.json
+*.pyc
+__pycache__/
